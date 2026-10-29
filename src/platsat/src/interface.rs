@@ -120,7 +120,7 @@ pub trait SolverInterface {
     ) -> SolveResult<'a, Self, Th> {
         let res = self.solve_limited_preserving_trail_th(th, assumps);
         if res == lbool::FALSE {
-            self.pop_model(th);
+            // The core is read off the trail, so the trail is popped when the core is dropped.
             return SolveResult::Unsat(SolverCore {
                 solver: self,
                 theory: th,
@@ -194,9 +194,15 @@ pub struct SolverCore<'a, S: SolverInterface + ?Sized + 'a, Th: Theory + 'a> {
 }
 
 impl<'a, S: SolverInterface + ?Sized + 'a, Th: Theory + 'a> SolverCore<'a, S, Th> {
-    /// Query model for lit.
-    pub fn unsat_core(&mut self) -> impl InternalIterator + '_ {
+    /// The unsat core, as a clause: the negations of the failed assumptions.
+    pub fn unsat_core(&mut self) -> impl InternalIterator<Item = Lit> + '_ {
         self.solver.unsat_core(self.theory)
+    }
+}
+
+impl<'a, S: SolverInterface + ?Sized + 'a, Th: Theory + 'a> Drop for SolverCore<'a, S, Th> {
+    fn drop(&mut self) {
+        self.solver.pop_model(self.theory)
     }
 }
 

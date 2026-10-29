@@ -535,7 +535,9 @@ impl<Cb: Callbacks> Solver<Cb> {
             }
         }
         self.v.vars.trail.truncate(check_point.trail_len as usize);
-        self.v.qhead = check_point.trail_len as i32;
+        // Propagate the kept trail again: units enqueued before the checkpoint may not have been
+        // propagated yet, and a conflict they caused after it is cleared with `ok` below.
+        self.v.qhead = 0;
 
         while self.v.clauses.len() > check_point.clause_num as usize {
             let cr = self.v.clauses.pop().unwrap();
@@ -782,6 +784,11 @@ impl<Cb: Callbacks> Solver<Cb> {
         self.v.starts += 1;
 
         'main: loop {
+            // A theory conflict or lemma whose literals are all false at level 0 learns the
+            // empty clause, which leaves the solver not ok.
+            if !self.is_ok() {
+                return lbool::FALSE;
+            }
             // boolean propagation
             let confl = self.propagate_th(th);
 
@@ -1261,14 +1268,41 @@ impl<Cb: Callbacks> Solver<Cb> {
             self.cancel_until(th, 0); // only at level 0
             self.v.vars.unchecked_enqueue(clause[0], CRef::UNDEF);
         } else {
+            // Watch the two best literals: unassigned, then true, then false, each by
+            // decreasing level. A lemma that is false or unit under the current assignment
+            // would otherwise watch false literals and never fire.
+            let v = &self.v;
+            clause.sort_by_key(|&lit| {
+                let rank = match v.value_lit(lit) {
+                    x if x == lbool::UNDEF => 0,
+                    x if x == lbool::TRUE => 1,
+                    _ => 2,
+                };
+                (rank, cmp::Reverse(v.level_lit(lit)))
+            });
+            let (v0, v1) = (self.v.value_lit(clause[0]), self.v.value_lit(clause[1]));
+            let (l0, l1) = (self.v.level_lit(clause[0]), self.v.level_lit(clause[1]));
+            let mut assert_first = false;
+            if v0 == lbool::FALSE {
+                // Every literal is false: go back to where the clause asserts `clause[0]`, or
+                // below the shared top level, where both watches become unassigned.
+                if l0 == l1 {
+                    self.cancel_until(th, (l0 - 1) as u32);
+                } else {
+                    self.cancel_until(th, l1 as u32);
+                    assert_first = true;
+                }
+            } else if v1 == lbool::FALSE && (v0 == lbool::UNDEF || l0 > l1) {
+                // Unit: `clause[0]` must hold from `clause[1]`'s level on.
+                self.cancel_until(th, l1 as u32);
+                assert_first = true;
+            }
             let cr = self.v.ca.alloc_with_learnt(clause.iter().copied(), false);
             self.v.clauses.push(cr);
-            // TODO handle case where lits are assigned but not at level 0
-            // if self.v.value_lit(clause[1]) == lbool::FALSE {
-            //     self.cancel_until(th, self.v.level_lit(clause[1]) as u32);
-            //     self.v.vars.unchecked_enqueue(clause[0], cr)
-            // }
             self.v.attach_clause(cr);
+            if assert_first {
+                self.v.vars.unchecked_enqueue(clause[0], cr);
+            }
         }
 
         true
@@ -1412,11 +1446,10 @@ impl SolverV {
         if utils::drand(&mut self.opts.random_seed) < self.opts.random_var_freq
             && !self.order_heap().is_empty()
         {
-            let idx_tmp = utils::irand(
-                &mut self.opts.random_seed,
-                self.vars.order_heap_data.len() as i32,
-            ) as usize;
-            next = self.vars.order_heap_data[idx_tmp].var();
+            // Only the live entries: `len()` counts allocated slots, which hold stale values.
+            let live = self.vars.order_heap_data.heap();
+            let idx_tmp = utils::irand(&mut self.opts.random_seed, live.len() as i32) as usize;
+            next = live[idx_tmp].var();
             if self.value(next) == lbool::UNDEF && self.decision.contains_mut(next) {
                 self.rnd_decisions += 1;
             }
@@ -1539,25 +1572,27 @@ impl SolverV {
                 // check it's a proper conflict clause
                 debug_assert!(lits.iter().all(|&p| self.value_lit(p) == lbool::FALSE));
 
-                if lits.len() <= 1 {
-                    // unit clause: learn the clause itself at level 0
-                    trace!("analyze: learn unit clause {:?} itself", lits);
-                    out_learnt.extend_from_slice(lits);
-                    return LearntClause {
-                        clause: &*out_learnt,
-                        backtrack_lvl: 0,
-                    };
-                }
                 let lvl = lits
                     .iter()
                     .map(|&lit| self.level_lit(lit))
                     .max()
                     .unwrap_or(0);
+                // Checked before the unit case: a unit whose literal is false at level 0 must
+                // give the empty clause, not be enqueued a second time.
                 if lvl == 0 {
                     // all at level 0: empty clause
                     trace!("analyze: conflict level 0, learn empty clause");
                     return LearntClause {
                         clause: &[],
+                        backtrack_lvl: 0,
+                    };
+                }
+                if lits.len() == 1 {
+                    // unit clause: learn the clause itself at level 0
+                    trace!("analyze: learn unit clause {:?} itself", lits);
+                    out_learnt.extend_from_slice(lits);
+                    return LearntClause {
+                        clause: &*out_learnt,
                         backtrack_lvl: 0,
                     };
                 }
