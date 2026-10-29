@@ -1,0 +1,10 @@
+[package]
+name = "platsat-stress"
+version = "0.0.0"
+edition = "2021"
+publish = false
+description = "Randomized soundness, incremental, determinism and theory stress tests for platsat"
+
+[dependencies]
+platsat = { path = "../platsat", features = ["std"] }
+internal-iterator = "0.2.3"

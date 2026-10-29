@@ -5,6 +5,7 @@ members = [
     "src/platsat",
     "src/platsat-bin",
     "src/platsat-sudoku",
+    "src/platsat-stress",
 ]
 
 default-members = [
