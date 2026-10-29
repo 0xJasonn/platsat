@@ -1018,8 +1018,14 @@ fn bench() {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = args.get(1).map_or("soundness", String::as_str);
-    let first: u64 = args.get(2).map_or(0, |s| s.parse().unwrap());
-    let count: u64 = args.get(3).map_or(1000, |s| s.parse().unwrap());
+    // `files` takes a directory where the other modes take seeds.
+    let seed_arg = |i: usize, default: u64| -> u64 {
+        if mode == "files" {
+            return default;
+        }
+        args.get(i).map_or(default, |s| s.parse().unwrap())
+    };
+    let (first, count) = (seed_arg(2, 0), seed_arg(3, 1000));
     let mut f = Failures(Vec::new());
     let start = Instant::now();
     match mode {
