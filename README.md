@@ -32,8 +32,6 @@ to extend batsat further and to provide the following features:
 
 - [x] proof production (in [DRAT](https://baldur.iti.kit.edu/sat-competition-2017/index.php?cat=certificates))
 - [x] easy access to unsat-cores (as subset of assumptions)
-- [x] ipasir interface for incremental solving
-  * [ ] testing this interface
 - [x] debug framework using `log` (optional)
 - [x] OCaml bindings
 - [x] templated API to write SMT solvers

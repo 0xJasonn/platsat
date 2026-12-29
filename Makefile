@@ -19,9 +19,6 @@ build-debug-log:
 
 dev: build test
 
-build-ipasir:
-	@cargo build --release -p platsat-ipasir
-
 check: prebuild
 	@cargo check ${FLAGS} --all --all-features
 
