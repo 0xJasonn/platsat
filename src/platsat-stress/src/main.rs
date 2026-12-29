@@ -5,9 +5,11 @@
 //! cores by re-solving with the core alone, and theory answers by brute force over the clauses
 //! plus the theory's constraints.
 //!
-//! Usage: `platsat-stress <mode> [first_seed] [count]`, with `DRAT_TRIM=<path>` for the `drat`
-//! and `files` modes. Modes: soundness, drat, files, incremental, determinism, theory, stop,
-//! edge, bench.
+//! Usage: `platsat-stress <mode> [first_seed] [count]`, or `platsat-stress files <dir>`. Modes:
+//! soundness, drat, files, incremental, incremental-large, determinism, theory, stop, edge, bench.
+//! `drat`, `files` and `incremental-large` need `DRAT_TRIM=<path>`, a drat-trim binary.
+//! `STRESS_TMP` names the directory for proofs, and `THEORY_MODE=eager|lazy|lemma` fixes the
+//! `theory` mode's theory, which the seed picks otherwise.
 
 use internal_iterator::InternalIterator;
 use platsat::{
@@ -135,7 +137,11 @@ impl Cnf {
         let mut cur = Vec::new();
         for line in text.lines() {
             let line = line.trim();
-            if line.starts_with('c') || line.is_empty() || line.starts_with('%') {
+            // SATLIB files end with a `%` line and a `0` that would read as an empty clause.
+            if line.starts_with('%') {
+                break;
+            }
+            if line.starts_with('c') || line.is_empty() {
                 continue;
             }
             if let Some(rest) = line.strip_prefix("p cnf") {
@@ -180,10 +186,6 @@ fn brute_force(nvars: u32, clauses: &[Vec<i32>], extra: &dyn Fn(u32) -> bool) ->
             .all(|&(pos, neg, empty)| !empty && ((m & pos) != 0 || (!m & neg) != 0))
             && extra(m)
     })
-}
-
-fn mask_model(nvars: u32, m: u32) -> Vec<bool> {
-    (0..nvars).map(|i| m >> i & 1 == 1).collect()
 }
 
 // ---------- solver plumbing ----------
@@ -355,6 +357,17 @@ impl Failures {
     }
 }
 
+/// Runs `body`, turning a panic into its message, so one doesn't end the run without its seed.
+fn catch<T>(body: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)).map_err(|payload| {
+        let text = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied());
+        format!("panicked: {}", text.unwrap_or("no message"))
+    })
+}
+
 /// Checks a SAT answer's model and an UNSAT answer's core; `oracle_sat` is the brute-force
 /// answer when one exists.
 fn check_answer(
@@ -514,7 +527,8 @@ fn check_with_proof(f: &mut Failures, tag: &str, cnf: &Cnf, o: SolverOpts) -> (A
         Answer::Sat(_) => check_answer(f, tag, &cnf.clauses, cnf.nvars, &[], &ans, None),
         Answer::Unsat(_) => {
             let dir = tmp_dir();
-            let name: String = tag
+            // The process id keeps runs that share the directory off each other's files.
+            let name: String = format!("{tag} {}", std::process::id())
                 .chars()
                 .map(|c| if c.is_alphanumeric() { c } else { '_' })
                 .collect();
@@ -685,8 +699,12 @@ fn gen_trace(rng: &mut Rng, large: bool) -> (u32, Vec<Op>) {
 
 /// Replays a trace, checking every solve; returns the first failure. Ops that don't fit the
 /// current state (a literal over a dropped variable, a pop with nothing pushed) are skipped, so
-/// any subsequence of a trace is a valid trace.
-fn replay(o: &SolverOpts, nvars0: u32, ops: &[Op]) -> Option<String> {
+/// any subsequence of a trace is a valid trace. A panic is a failure, so it is shrunk too.
+fn replay(o: &SolverOpts, seed: u64, nvars0: u32, ops: &[Op]) -> Option<String> {
+    catch(|| replay_ops(o, seed, nvars0, ops)).unwrap_or_else(Some)
+}
+
+fn replay_ops(o: &SolverOpts, seed: u64, nvars0: u32, ops: &[Op]) -> Option<String> {
     let mut nvars = nvars0;
     let (mut s, mut vars) = new_solver(nvars, o.clone(), ProofCb::default());
     let mut clauses: Vec<Vec<i32>> = Vec::new();
@@ -694,7 +712,7 @@ fn replay(o: &SolverOpts, nvars0: u32, ops: &[Op]) -> Option<String> {
     let fits = |ls: &[i32], nvars: u32| ls.iter().all(|l| l.unsigned_abs() <= nvars);
     for (step, op) in ops.iter().enumerate() {
         let mut f = Failures(Vec::new());
-        let tag = format!("step {step}");
+        let tag = format!("incremental seed {seed} step {step}");
         match op {
             Op::NewVar => {
                 if nvars < 200 {
@@ -748,14 +766,14 @@ fn replay(o: &SolverOpts, nvars0: u32, ops: &[Op]) -> Option<String> {
 }
 
 /// Drops ops one at a time while the trace still fails, until no single op can go.
-fn shrink(o: &SolverOpts, nvars0: u32, mut ops: Vec<Op>) -> Vec<Op> {
+fn shrink(o: &SolverOpts, seed: u64, nvars0: u32, mut ops: Vec<Op>) -> Vec<Op> {
     loop {
         let mut progress = false;
         let mut i = 0;
         while i < ops.len() {
             let mut fewer = ops.clone();
             fewer.remove(i);
-            if replay(o, nvars0, &fewer).is_some() {
+            if replay(o, seed, nvars0, &fewer).is_some() {
                 ops = fewer;
                 progress = true;
             } else {
@@ -783,12 +801,12 @@ fn incremental_with(f: &mut Failures, seed: u64, large: bool) {
     let o = opts(Some(&mut rng));
     let (nvars0, ops) = gen_trace(&mut rng, large);
     QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
-    let failure = replay(&o, nvars0, &ops);
+    let failure = replay(&o, seed, nvars0, &ops);
     QUIET.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(msg) = failure {
         QUIET.store(true, std::sync::atomic::Ordering::Relaxed);
-        let small = shrink(&o, nvars0, ops);
-        let again = replay(&o, nvars0, &small).unwrap_or_default();
+        let small = shrink(&o, seed, nvars0, ops);
+        let again = replay(&o, seed, nvars0, &small).unwrap_or_default();
         QUIET.store(false, std::sync::atomic::Ordering::Relaxed);
         f.fail(format!("incremental seed {seed}: {msg}\n  shrunk ({} vars at start): {small:?}\n  shrunk failure: {again}", nvars0));
     }
@@ -978,13 +996,14 @@ fn theory(f: &mut Failures, seed: u64) {
     let nvars = rng.range(3, 16) as u32;
     let ratio = 1.0 + rng.below(300) as f64 / 100.0;
     let cnf = Cnf::random_ksat(&mut rng, nvars, 3.min(nvars as usize), ratio);
+    // Drawn even when THEORY_MODE overrides it, so a seed gives the same instance either way.
+    let drawn = [Mode::Eager, Mode::Lazy, Mode::Lemma][rng.below(3) as usize];
     let mode = match std::env::var("THEORY_MODE").as_deref() {
         Ok("eager") => Mode::Eager,
         Ok("lazy") => Mode::Lazy,
         Ok("lemma") => Mode::Lemma,
-        _ => [Mode::Eager, Mode::Lazy, Mode::Lemma][rng.below(3) as usize],
+        _ => drawn,
     };
-    let _ = rng.below(3);
     let o = opts(Some(&mut rng));
     let (mut s, vars) = new_solver(nvars, o, ProofCb::default());
     load(&mut s, &vars, &cnf);
@@ -1066,7 +1085,6 @@ fn theory(f: &mut Failures, seed: u64) {
             f.fail(format!("{tag}: {e}"));
         }
     }
-    let _ = mask_model;
 }
 
 /// A stop request returns UNKNOWN, and the solver then answers correctly once allowed to run.
@@ -1075,19 +1093,30 @@ fn stop(f: &mut Failures, seed: u64) {
     let nvars = rng.range(60, 140) as u32;
     let cnf = Cnf::random_ksat(&mut rng, nvars, 3, 4.26);
     let o = opts(Some(&mut rng));
+    let limit = rng.range(0, 50);
     let cb = ProofCb {
-        stop_after: Some(rng.range(0, 50)),
+        stop_after: Some(limit),
         ..ProofCb::default()
     };
     let (mut s, vars) = new_solver(nvars, o.clone(), cb);
     load(&mut s, &vars, &cnf);
     let first = solve(&mut s, &mut platsat::EmptyTheory::new(), &vars, &[]);
+    let (polls, first_conflicts) = (s.cb().stop_calls.get(), s.num_conflicts());
     s.cb_mut().stop_after = None;
     let second = solve(&mut s, &mut platsat::EmptyTheory::new(), &vars, &[]);
     let (mut fresh, fvars) = new_solver(nvars, o, ProofCb::default());
     load(&mut fresh, &fvars, &cnf);
     let reference = solve(&mut fresh, &mut platsat::EmptyTheory::new(), &fvars, &[]);
     let tag = format!("stop seed {seed}");
+    // The solver must poll, and the first poll past the limit must end the solve.
+    if polls == 0 && first_conflicts > 0 {
+        f.fail(format!("{tag}: stop() was never polled"));
+    }
+    if matches!(first, Answer::Unknown) != (polls > limit) {
+        f.fail(format!(
+            "{tag}: answered {first:?} after {polls} polls with a limit of {limit}"
+        ));
+    }
     if !matches!(first, Answer::Unknown)
         && std::mem::discriminant(&first) != std::mem::discriminant(&reference)
     {
@@ -1215,6 +1244,16 @@ fn main() {
         args.get(i).map_or(default, |s| s.parse().unwrap())
     };
     let (first, count) = (seed_arg(2, 0), seed_arg(3, 1000));
+    if matches!(mode, "drat" | "files" | "incremental-large") {
+        // Missing, it would fail every seed that needs it.
+        drat_trim();
+    }
+    let report_panic = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+            report_panic(info);
+        }
+    }));
     let mut f = Failures(Vec::new());
     let start = Instant::now();
     match mode {
@@ -1233,7 +1272,9 @@ fn main() {
                 other => panic!("unknown mode {other}"),
             };
             for seed in first..first + count {
-                run(&mut f, seed);
+                if let Err(msg) = catch(|| run(&mut f, seed)) {
+                    f.fail(format!("{mode} seed {seed}: {msg}"));
+                }
             }
         }
     }
