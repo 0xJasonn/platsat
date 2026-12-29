@@ -7,7 +7,9 @@ use platsat::{
 };
 
 fn lits(s: &mut BasicSolver, n: usize) -> Vec<Lit> {
-    (0..n).map(|_| Lit::new(s.new_var_default(), true)).collect()
+    (0..n)
+        .map(|_| Lit::new(s.new_var_default(), true))
+        .collect()
 }
 
 /// Units are enqueued by `add_clause` and propagated only by the next solve, so a checkpoint
@@ -67,7 +69,11 @@ impl Theory for Final {
     fn final_check(&mut self, acts: &mut TheoryArg) {
         self.calls += 1;
         assert!(self.calls < 1000, "final_check called {} times", self.calls);
-        if self.clause.iter().all(|&l| acts.value_lit(l) == lbool::FALSE) {
+        if self
+            .clause
+            .iter()
+            .all(|&l| acts.value_lit(l) == lbool::FALSE)
+        {
             if self.as_lemma {
                 acts.add_theory_lemma(self.clause.iter().copied());
             } else {
@@ -84,13 +90,23 @@ impl Theory for Final {
     fn n_levels(&self) -> usize {
         self.levels
     }
-    fn explain_propagation_clause<'a>(&'a mut self, _: Lit, _: &'a mut ExplainTheoryArg, _: u8) -> &'a [Lit] {
+    fn explain_propagation_clause<'a>(
+        &'a mut self,
+        _: Lit,
+        _: &'a mut ExplainTheoryArg,
+        _: u8,
+    ) -> &'a [Lit] {
         unreachable!("this theory never propagates")
     }
 }
 
 fn final_theory(clause: Vec<Lit>, as_lemma: bool) -> Final {
-    Final { clause, as_lemma, levels: 0, calls: 0 }
+    Final {
+        clause,
+        as_lemma,
+        levels: 0,
+        calls: 0,
+    }
 }
 
 /// A one-literal conflict clause whose literal is false at level 0 is the empty clause; it was
@@ -102,7 +118,11 @@ fn a_unit_theory_conflict_false_at_level_0_is_unsat() {
         let x = lits(&mut s, 2);
         s.add_clause([x[0]]);
         let mut th = final_theory(vec![!x[0]], as_lemma);
-        assert_eq!(s.solve_limited_th(&mut th, &[]), lbool::FALSE, "as_lemma {as_lemma}");
+        assert_eq!(
+            s.solve_limited_th(&mut th, &[]),
+            lbool::FALSE,
+            "as_lemma {as_lemma}"
+        );
     }
 }
 
@@ -115,17 +135,27 @@ fn a_lemma_false_above_level_0_is_enforced() {
     let mut th = final_theory(vec![!x[0], !x[1]], true);
     assert_eq!(s.solve_limited_th(&mut th, &[x[0], x[1]]), lbool::FALSE);
     let mut th = final_theory(vec![!x[0], !x[1]], true);
-    assert_eq!(s.solve_limited_preserving_trail_th(&mut th, &[x[0]]), lbool::TRUE);
+    assert_eq!(
+        s.solve_limited_preserving_trail_th(&mut th, &[x[0]]),
+        lbool::TRUE
+    );
     assert_eq!(s.raw_value_lit(x[1]), lbool::FALSE);
     s.pop_model(&mut th);
     let mut th = final_theory(vec![!x[0], !x[1], !x[2]], true);
-    assert_eq!(s.solve_limited_th(&mut th, &[x[2], x[1], x[0]]), lbool::FALSE);
+    assert_eq!(
+        s.solve_limited_th(&mut th, &[x[2], x[1], x[0]]),
+        lbool::FALSE
+    );
 }
 
 /// Random decisions sampled from the heap's whole allocation, including slots past its end.
 #[test]
 fn random_decisions_pick_only_live_heap_entries() {
-    let opts = SolverOpts { random_var_freq: 1.0, random_seed: 7.0, ..SolverOpts::default() };
+    let opts = SolverOpts {
+        random_var_freq: 1.0,
+        random_seed: 7.0,
+        ..SolverOpts::default()
+    };
     let mut s = BasicSolver::new(opts, Default::default());
     let x = lits(&mut s, 60);
     for i in 0..58 {

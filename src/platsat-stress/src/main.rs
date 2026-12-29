@@ -11,7 +11,11 @@
 
 use internal_iterator::InternalIterator;
 use platsat::{
-    callbacks::Callbacks, clause::Kind, core::{CheckPoint, ExplainTheoryArg}, lbool, theory::ClauseRef,
+    callbacks::Callbacks,
+    clause::Kind,
+    core::{CheckPoint, ExplainTheoryArg},
+    lbool,
+    theory::ClauseRef,
     Lit, Solver, SolverInterface, SolverOpts, Theory, TheoryArg, Var,
 };
 use std::{
@@ -235,7 +239,8 @@ const HANG_LIMIT: u64 = 20_000_000;
 type S = Solver<ProofCb>;
 
 /// Solves, SAT answers, UNSAT answers and conflicts, for the end-of-run summary.
-static WORK: [std::sync::atomic::AtomicU64; 4] = [const { std::sync::atomic::AtomicU64::new(0) }; 4];
+static WORK: [std::sync::atomic::AtomicU64; 4] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 4];
 
 fn count(i: usize, n: u64) {
     WORK[i].fetch_add(n, std::sync::atomic::Ordering::Relaxed);
@@ -291,7 +296,12 @@ fn solve<Th: Theory>(s: &mut S, th: &mut Th, vars: &[Var], assumps: &[i32]) -> A
             .iter()
             .map(|&v| {
                 let x = s.raw_value_lit(Lit::new(v, true));
-                assert_ne!(x, lbool::UNDEF, "SAT model leaves variable {} unassigned", v.idx() + 1);
+                assert_ne!(
+                    x,
+                    lbool::UNDEF,
+                    "SAT model leaves variable {} unassigned",
+                    v.idx() + 1
+                );
                 x == lbool::TRUE
             })
             .collect();
@@ -322,7 +332,12 @@ fn load(s: &mut S, vars: &[Var], cnf: &Cnf) {
 }
 
 fn counters(s: &S) -> (u64, u64, u64, u64) {
-    (s.num_conflicts(), s.num_propagations(), s.num_decisions(), s.num_restarts())
+    (
+        s.num_conflicts(),
+        s.num_propagations(),
+        s.num_decisions(),
+        s.num_restarts(),
+    )
 }
 
 // ---------- checks ----------
@@ -353,11 +368,17 @@ fn check_answer(
 ) {
     match ans {
         Answer::Sat(model) => {
-            let cnf = Cnf { nvars, clauses: clauses.to_vec() };
+            let cnf = Cnf {
+                nvars,
+                clauses: clauses.to_vec(),
+            };
             if let Some(i) = cnf.satisfied_by(model) {
                 f.fail(format!("{tag}: model violates clause {i} {:?}", clauses[i]));
             }
-            if let Some(&a) = assumps.iter().find(|&&a| model[(a.unsigned_abs() - 1) as usize] != (a > 0)) {
+            if let Some(&a) = assumps
+                .iter()
+                .find(|&&a| model[(a.unsigned_abs() - 1) as usize] != (a > 0))
+            {
                 f.fail(format!("{tag}: model violates assumption {a}"));
             }
             if oracle_sat == Some(false) {
@@ -369,7 +390,9 @@ fn check_answer(
                 f.fail(format!("{tag}: UNSAT but brute force found a model"));
             }
             if let Some(l) = core.iter().find(|l| !assumps.contains(l)) {
-                f.fail(format!("{tag}: core literal {l} is not an assumption {assumps:?}"));
+                f.fail(format!(
+                    "{tag}: core literal {l} is not an assumption {assumps:?}"
+                ));
             }
             if nvars <= 20 {
                 let mut with_core = clauses.to_vec();
@@ -408,27 +431,59 @@ fn soundness(f: &mut Failures, seed: u64) {
     let (mut s, vars) = new_solver(cnf.nvars, o, ProofCb::default());
     load(&mut s, &vars, &cnf);
     for round in 0..3 {
-        let assumps = if round == 0 { Vec::new() } else { random_assumps(&mut rng, cnf.nvars) };
+        let assumps = if round == 0 {
+            Vec::new()
+        } else {
+            random_assumps(&mut rng, cnf.nvars)
+        };
         let ans = solve(&mut s, &mut platsat::EmptyTheory::new(), &vars, &assumps);
         let expect = oracle(cnf.nvars, &cnf.clauses, &assumps);
-        check_answer(f, &format!("soundness seed {seed} round {round}"), &cnf.clauses, cnf.nvars, &assumps, &ans, Some(expect));
+        check_answer(
+            f,
+            &format!("soundness seed {seed} round {round}"),
+            &cnf.clauses,
+            cnf.nvars,
+            &assumps,
+            &ans,
+            Some(expect),
+        );
     }
 }
 
 /// Brute force up to 18 variables; above that, certificates: a SAT model is checked against
 /// every clause, and an UNSAT core is re-solved alone on a fresh solver whose UNSAT answer
 /// must come with a DRAT proof drat-trim verifies.
-fn check_any(f: &mut Failures, tag: &str, clauses: &[Vec<i32>], nvars: u32, assumps: &[i32], ans: &Answer) {
+fn check_any(
+    f: &mut Failures,
+    tag: &str,
+    clauses: &[Vec<i32>],
+    nvars: u32,
+    assumps: &[i32],
+    ans: &Answer,
+) {
     if nvars <= 18 {
-        return check_answer(f, tag, clauses, nvars, assumps, ans, Some(oracle(nvars, clauses, assumps)));
+        return check_answer(
+            f,
+            tag,
+            clauses,
+            nvars,
+            assumps,
+            ans,
+            Some(oracle(nvars, clauses, assumps)),
+        );
     }
     check_answer(f, tag, clauses, nvars, assumps, ans, None);
     if let Answer::Unsat(core) = ans {
         let mut with_core = clauses.to_vec();
         with_core.extend(core.iter().map(|&l| vec![l]));
-        let cnf = Cnf { nvars, clauses: with_core };
+        let cnf = Cnf {
+            nvars,
+            clauses: with_core,
+        };
         if let (Answer::Sat(_), _) = check_with_proof(f, &format!("{tag} core"), &cnf, opts(None)) {
-            f.fail(format!("{tag}: UNSAT, but the clauses plus core {core:?} have a checked model"));
+            f.fail(format!(
+                "{tag}: UNSAT, but the clauses plus core {core:?} have a checked model"
+            ));
         }
     }
 }
@@ -445,7 +500,10 @@ fn tmp_dir() -> PathBuf {
 
 /// Solves `cnf` with proof recording; checks SAT models directly and UNSAT proofs with drat-trim.
 fn check_with_proof(f: &mut Failures, tag: &str, cnf: &Cnf, o: SolverOpts) -> (Answer, f64) {
-    let cb = ProofCb { record: true, ..ProofCb::default() };
+    let cb = ProofCb {
+        record: true,
+        ..ProofCb::default()
+    };
     let proof = cb.proof.clone();
     let (mut s, vars) = new_solver(cnf.nvars, o, cb);
     load(&mut s, &vars, cnf);
@@ -456,8 +514,14 @@ fn check_with_proof(f: &mut Failures, tag: &str, cnf: &Cnf, o: SolverOpts) -> (A
         Answer::Sat(_) => check_answer(f, tag, &cnf.clauses, cnf.nvars, &[], &ans, None),
         Answer::Unsat(_) => {
             let dir = tmp_dir();
-            let name: String = tag.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
-            let (cnf_path, proof_path) = (dir.join(format!("{name}.cnf")), dir.join(format!("{name}.drat")));
+            let name: String = tag
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                .collect();
+            let (cnf_path, proof_path) = (
+                dir.join(format!("{name}.cnf")),
+                dir.join(format!("{name}.drat")),
+            );
             std::fs::write(&cnf_path, cnf.dimacs()).unwrap();
             // The final empty clause: the solver derives it at level 0 without reporting it.
             let mut text = proof.borrow().clone();
@@ -475,7 +539,10 @@ fn check_with_proof(f: &mut Failures, tag: &str, cnf: &Cnf, o: SolverOpts) -> (A
                 let _ = std::fs::remove_file(&proof_path);
             } else {
                 let tail: String = stdout.lines().rev().take(5).collect::<Vec<_>>().join(" | ");
-                f.fail(format!("{tag}: DRAT proof not verified ({tail}); kept {}", proof_path.display()));
+                f.fail(format!(
+                    "{tag}: DRAT proof not verified ({tail}); kept {}",
+                    proof_path.display()
+                ));
             }
         }
         Answer::Unknown => f.fail(format!("{tag}: UNKNOWN without a budget")),
@@ -492,19 +559,37 @@ fn drat(f: &mut Failures, seed: u64) {
     let o = opts(Some(&mut rng));
     let (ans, secs) = check_with_proof(f, &format!("drat seed {seed}"), &cnf, o);
     if secs > 2.0 {
-        eprintln!("drat seed {seed}: n={nvars} {:.2}s {}", secs, if matches!(ans, Answer::Sat(_)) { "sat" } else { "unsat" });
+        eprintln!(
+            "drat seed {seed}: n={nvars} {:.2}s {}",
+            secs,
+            if matches!(ans, Answer::Sat(_)) {
+                "sat"
+            } else {
+                "unsat"
+            }
+        );
     }
 }
 
 /// Every `.cnf` under the given directory, solved with default options and checked.
 fn files(f: &mut Failures, dir: &Path) {
-    let mut paths: Vec<PathBuf> = walk(dir).into_iter().filter(|p| p.extension().is_some_and(|e| e == "cnf")).collect();
+    let mut paths: Vec<PathBuf> = walk(dir)
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "cnf"))
+        .collect();
     paths.sort();
     for p in paths {
         let cnf = Cnf::parse(&std::fs::read_to_string(&p).unwrap());
         let tag = format!("file {}", p.display());
         let (ans, secs) = check_with_proof(f, &tag, &cnf, opts(None));
-        println!("{tag}: {} in {secs:.3}s", match ans { Answer::Sat(_) => "SAT", Answer::Unsat(_) => "UNSAT", Answer::Unknown => "UNKNOWN" });
+        println!(
+            "{tag}: {} in {secs:.3}s",
+            match ans {
+                Answer::Sat(_) => "SAT",
+                Answer::Unsat(_) => "UNSAT",
+                Answer::Unknown => "UNKNOWN",
+            }
+        );
     }
 }
 
@@ -527,7 +612,9 @@ enum Op {
     Add(Vec<i32>),
     Solve(Vec<i32>),
     Push,
-    Pop { keep_lits: bool },
+    Pop {
+        keep_lits: bool,
+    },
     /// Solve on a clone and on the original; both must agree, with each other and the oracle.
     Clone(Vec<i32>),
 }
@@ -535,17 +622,30 @@ enum Op {
 /// Small traces (at most 16 variables) are checked by brute force; large ones start from a
 /// near-threshold random 3-SAT batch and are checked by certificates.
 fn gen_trace(rng: &mut Rng, large: bool) -> (u32, Vec<Op>) {
-    let nvars0 = if large { rng.range(40, 150) } else { rng.range(4, 10) } as u32;
+    let nvars0 = if large {
+        rng.range(40, 150)
+    } else {
+        rng.range(4, 10)
+    } as u32;
     let max_vars = if large { 200 } else { 16 };
     let mut nvars = nvars0;
     let mut stack: Vec<u32> = Vec::new();
     let mut ops = Vec::new();
     if large {
         let ratio = 3.4 + rng.below(80) as f64 / 100.0;
-        ops.extend(Cnf::random_ksat(rng, nvars, 3, ratio).clauses.into_iter().map(Op::Add));
+        ops.extend(
+            Cnf::random_ksat(rng, nvars, 3, ratio)
+                .clauses
+                .into_iter()
+                .map(Op::Add),
+        );
     }
     let assumps = |rng: &mut Rng, nvars: u32| -> Vec<i32> {
-        let n = if large { rng.range(0, 8) } else { rng.range(0, 4) };
+        let n = if large {
+            rng.range(0, 8)
+        } else {
+            rng.range(0, 4)
+        };
         (0..n).map(|_| rng.lit(nvars)).collect()
     };
     for _ in 0..rng.range(20, 150) {
@@ -556,7 +656,11 @@ fn gen_trace(rng: &mut Rng, large: bool) -> (u32, Vec<Op>) {
                     nvars += 1;
                 }
                 // Mostly 3-literal clauses, so traces stay satisfiable long enough to search.
-                let len = if rng.chance(1, 12) { 1 } else { rng.range(2, 4) as usize };
+                let len = if rng.chance(1, 12) {
+                    1
+                } else {
+                    rng.range(2, 4) as usize
+                };
                 ops.push(Op::Add((0..len).map(|_| rng.lit(nvars)).collect()));
             }
             45..=74 => ops.push(Op::Solve(assumps(rng, nvars))),
@@ -597,7 +701,10 @@ fn replay(o: &SolverOpts, nvars0: u32, ops: &[Op]) -> Option<String> {
                     vars.push(s.new_var_default());
                     nvars += 1;
                     if vars.last().unwrap().idx() + 1 != nvars {
-                        return Some(format!("{tag}: new variable numbered {}", vars.last().unwrap().idx() + 1));
+                        return Some(format!(
+                            "{tag}: new variable numbered {}",
+                            vars.last().unwrap().idx() + 1
+                        ));
                     }
                 }
             }
@@ -716,13 +823,31 @@ fn determinism(f: &mut Failures, seed: u64) {
     let (mut base, vars) = new_solver(cnf.nvars, o, ProofCb::default());
     load(&mut base, &vars, &cnf);
     let mut cl = base.clone();
-    let cloned = (solve(&mut cl, &mut platsat::EmptyTheory::new(), &vars, &assumps), counters(&cl));
-    for (name, other) in [("second", &second), ("thread", &threaded), ("clone", &cloned)] {
+    let cloned = (
+        solve(&mut cl, &mut platsat::EmptyTheory::new(), &vars, &assumps),
+        counters(&cl),
+    );
+    for (name, other) in [
+        ("second", &second),
+        ("thread", &threaded),
+        ("clone", &cloned),
+    ] {
         if &first != other {
-            f.fail(format!("determinism seed {seed}: {name} differs: {:?} vs {:?}", first.1, other.1));
+            f.fail(format!(
+                "determinism seed {seed}: {name} differs: {:?} vs {:?}",
+                first.1, other.1
+            ));
         }
     }
-    check_answer(f, &format!("determinism seed {seed}"), &cnf.clauses, nvars, &assumps, &first.0, None);
+    check_answer(
+        f,
+        &format!("determinism seed {seed}"),
+        &cnf.clauses,
+        nvars,
+        &assumps,
+        &first.0,
+        None,
+    );
 }
 
 // ---------- a cardinality theory with lazy explanations ----------
@@ -750,10 +875,18 @@ struct Card {
 impl Card {
     fn check(&mut self, acts: &mut TheoryArg, final_: bool) {
         if self.levels != acts.decision_level() as usize {
-            self.errors.push(format!("theory has {} levels at decision level {}", self.levels, acts.decision_level()));
+            self.errors.push(format!(
+                "theory has {} levels at decision level {}",
+                self.levels,
+                acts.decision_level()
+            ));
         }
         for (ci, (lits, k)) in self.cons.iter().enumerate() {
-            let trues: Vec<Lit> = lits.iter().copied().filter(|&l| acts.value_lit(l) == lbool::TRUE).collect();
+            let trues: Vec<Lit> = lits
+                .iter()
+                .copied()
+                .filter(|&l| acts.value_lit(l) == lbool::TRUE)
+                .collect();
             if trues.len() > *k {
                 let clause: Vec<Lit> = trues[..=*k].iter().map(|&l| !l).collect();
                 if final_ && self.mode == Mode::Lemma {
@@ -780,9 +913,19 @@ impl Card {
 
 impl Theory for Card {
     fn final_check(&mut self, acts: &mut TheoryArg) {
-        if acts.model().len() != acts.model().iter().map(|l| l.var()).collect::<std::collections::HashSet<_>>().len() {
+        if acts.model().len()
+            != acts
+                .model()
+                .iter()
+                .map(|l| l.var())
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        {
             let trail: Vec<i64> = acts.model().iter().map(|&l| dimacs_lit(l)).collect();
-            self.errors.push(format!("final model repeats a variable: trail {trail:?} at level {}", acts.decision_level()));
+            self.errors.push(format!(
+                "final model repeats a variable: trail {trail:?} at level {}",
+                acts.decision_level()
+            ));
         }
         self.check(acts, true)
     }
@@ -796,24 +939,34 @@ impl Theory for Card {
     }
     fn pop_levels(&mut self, n: usize) {
         if n > self.levels {
-            self.errors.push(format!("pop {n} of {} levels", self.levels));
+            self.errors
+                .push(format!("pop {n} of {} levels", self.levels));
         }
         self.levels -= n.min(self.levels)
     }
     fn n_levels(&self) -> usize {
         self.levels
     }
-    fn explain_propagation_clause<'a>(&'a mut self, p: Lit, _st: &'a mut ExplainTheoryArg, marker: u8) -> &'a [Lit] {
+    fn explain_propagation_clause<'a>(
+        &'a mut self,
+        p: Lit,
+        _st: &'a mut ExplainTheoryArg,
+        marker: u8,
+    ) -> &'a [Lit] {
         self.buf.clear();
         self.buf.push(p);
         match self.expl.get(&p) {
             Some((trues, m)) => {
                 if *m != marker {
-                    self.errors.push(format!("explanation for {p:?} asked with marker {marker}, propagated with {m}"));
+                    self.errors.push(format!(
+                        "explanation for {p:?} asked with marker {marker}, propagated with {m}"
+                    ));
                 }
                 self.buf.extend(trues.iter().map(|&l| !l));
             }
-            None => self.errors.push(format!("explanation asked for {p:?}, never propagated")),
+            None => self
+                .errors
+                .push(format!("explanation asked for {p:?}, never propagated")),
         }
         &self.buf
     }
@@ -850,7 +1003,10 @@ fn theory(f: &mut Failures, seed: u64) {
         raw.push((ls, k));
     }
     let mut th = Card {
-        cons: raw.iter().map(|(ls, k)| (ls.iter().map(|&l| to_lit(&vars, l)).collect(), *k)).collect(),
+        cons: raw
+            .iter()
+            .map(|(ls, k)| (ls.iter().map(|&l| to_lit(&vars, l)).collect(), *k))
+            .collect(),
         mode,
         levels: 0,
         expl: HashMap::new(),
@@ -858,20 +1014,34 @@ fn theory(f: &mut Failures, seed: u64) {
         errors: Vec::new(),
     };
     let holds = |m: u32| {
-        raw.iter().all(|(ls, k)| ls.iter().filter(|&&l| (m >> (l.unsigned_abs() - 1) & 1 == 1) == (l > 0)).count() <= *k)
+        raw.iter().all(|(ls, k)| {
+            ls.iter()
+                .filter(|&&l| (m >> (l.unsigned_abs() - 1) & 1 == 1) == (l > 0))
+                .count()
+                <= *k
+        })
     };
     for round in 0..3 {
         let tag = format!("theory seed {seed} {mode:?} round {round}");
-        let assumps = if round == 0 { Vec::new() } else { random_assumps(&mut rng, nvars) };
+        let assumps = if round == 0 {
+            Vec::new()
+        } else {
+            random_assumps(&mut rng, nvars)
+        };
         let ans = solve(&mut s, &mut th, &vars, &assumps);
         let mut all = cnf.clauses.clone();
         all.extend(assumps.iter().map(|&l| vec![l]));
         let expect = brute_force(nvars, &all, &holds).is_some();
         match &ans {
             Answer::Sat(model) => {
-                let m = model.iter().enumerate().fold(0u32, |m, (i, &b)| m | (u32::from(b) << i));
+                let m = model
+                    .iter()
+                    .enumerate()
+                    .fold(0u32, |m, (i, &b)| m | (u32::from(b) << i));
                 if !holds(m) {
-                    f.fail(format!("{tag}: model violates a cardinality constraint {raw:?}"));
+                    f.fail(format!(
+                        "{tag}: model violates a cardinality constraint {raw:?}"
+                    ));
                 }
                 check_answer(f, &tag, &cnf.clauses, nvars, &assumps, &ans, Some(expect));
             }
@@ -885,7 +1055,9 @@ fn theory(f: &mut Failures, seed: u64) {
                 let mut with_core = cnf.clauses.clone();
                 with_core.extend(core.iter().map(|&l| vec![l]));
                 if brute_force(nvars, &with_core, &holds).is_some() {
-                    f.fail(format!("{tag}: clauses, cardinality and core {core:?} are satisfiable"));
+                    f.fail(format!(
+                        "{tag}: clauses, cardinality and core {core:?} are satisfiable"
+                    ));
                 }
             }
             Answer::Unknown => f.fail(format!("{tag}: UNKNOWN")),
@@ -903,7 +1075,10 @@ fn stop(f: &mut Failures, seed: u64) {
     let nvars = rng.range(60, 140) as u32;
     let cnf = Cnf::random_ksat(&mut rng, nvars, 3, 4.26);
     let o = opts(Some(&mut rng));
-    let cb = ProofCb { stop_after: Some(rng.range(0, 50)), ..ProofCb::default() };
+    let cb = ProofCb {
+        stop_after: Some(rng.range(0, 50)),
+        ..ProofCb::default()
+    };
     let (mut s, vars) = new_solver(nvars, o.clone(), cb);
     load(&mut s, &vars, &cnf);
     let first = solve(&mut s, &mut platsat::EmptyTheory::new(), &vars, &[]);
@@ -913,8 +1088,12 @@ fn stop(f: &mut Failures, seed: u64) {
     load(&mut fresh, &fvars, &cnf);
     let reference = solve(&mut fresh, &mut platsat::EmptyTheory::new(), &fvars, &[]);
     let tag = format!("stop seed {seed}");
-    if !matches!(first, Answer::Unknown) && std::mem::discriminant(&first) != std::mem::discriminant(&reference) {
-        f.fail(format!("{tag}: stopped run answered {first:?}, reference {reference:?}"));
+    if !matches!(first, Answer::Unknown)
+        && std::mem::discriminant(&first) != std::mem::discriminant(&reference)
+    {
+        f.fail(format!(
+            "{tag}: stopped run answered {first:?}, reference {reference:?}"
+        ));
     }
     if std::mem::discriminant(&second) != std::mem::discriminant(&reference) {
         f.fail(format!("{tag}: resumed run disagrees with a fresh solve"));
@@ -950,7 +1129,9 @@ fn edge(f: &mut Failures) {
         let mut got: Vec<i64> = core.unsat_core().map(dimacs_lit).collect();
         got.sort_unstable();
         if got != [-2, -1] {
-            f.fail(format!("edge: solve_limited_th_full core is {got:?}, want the clause [-2, -1]"));
+            f.fail(format!(
+                "edge: solve_limited_th_full core is {got:?}, want the clause [-2, -1]"
+            ));
         }
     } else {
         f.fail("edge: solve_limited_th_full is not UNSAT".into());
@@ -994,14 +1175,22 @@ fn edge(f: &mut Failures) {
 fn bench() {
     for &(nvars, nclauses) in &[(0u32, 0usize), (10, 40), (50, 200), (200, 800)] {
         let mut rng = Rng::new(7);
-        let cnf = Cnf::random_ksat(&mut rng, nvars.max(3), 3, nclauses as f64 / f64::from(nvars.max(3)));
+        let cnf = Cnf::random_ksat(
+            &mut rng,
+            nvars.max(3),
+            3,
+            nclauses as f64 / f64::from(nvars.max(3)),
+        );
         let iters = 20_000;
         let start = Instant::now();
         let mut sat = 0;
         for _ in 0..iters {
             let (mut s, vars) = new_solver(cnf.nvars, opts(None), ProofCb::default());
             load(&mut s, &vars, &cnf);
-            if matches!(solve(&mut s, &mut platsat::EmptyTheory::new(), &vars, &[]), Answer::Sat(_)) {
+            if matches!(
+                solve(&mut s, &mut platsat::EmptyTheory::new(), &vars, &[]),
+                Answer::Sat(_)
+            ) {
                 sat += 1;
             }
         }
@@ -1048,8 +1237,19 @@ fn main() {
             }
         }
     }
-    let w: Vec<u64> = WORK.iter().map(|x| x.load(std::sync::atomic::Ordering::Relaxed)).collect();
-    println!("{mode}: {} failures in {:.1}s ({} solves: {} sat, {} unsat; {} conflicts)", f.0.len(), start.elapsed().as_secs_f64(), w[0], w[1], w[2], w[3]);
+    let w: Vec<u64> = WORK
+        .iter()
+        .map(|x| x.load(std::sync::atomic::Ordering::Relaxed))
+        .collect();
+    println!(
+        "{mode}: {} failures in {:.1}s ({} solves: {} sat, {} unsat; {} conflicts)",
+        f.0.len(),
+        start.elapsed().as_secs_f64(),
+        w[0],
+        w[1],
+        w[2],
+        w[3]
+    );
     if !f.0.is_empty() {
         std::process::exit(1);
     }
